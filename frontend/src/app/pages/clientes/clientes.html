@@ -1,0 +1,11 @@
+<po-page-list p-title="Clientes" [p-filter]="filtro">
+  <po-table
+    [p-columns]="colunas"
+    [p-items]="clientes()"
+    [p-loading]="carregando()"
+    [p-show-more-disabled]="!temMais()"
+    (p-show-more)="carregarMais()"
+    [p-literals]="{ noData: 'Nenhum cliente encontrado' }"
+    [p-striped]="true"
+  ></po-table>
+</po-page-list>

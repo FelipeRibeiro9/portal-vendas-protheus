@@ -1,0 +1,21 @@
+; Trecho de appserver.ini para publicar a API TLPP REST do Portal de Vendas.
+; Ajuste ambiente, porta, empresa e filial ao seu ambiente de desenvolvimento.
+
+[HTTPV11]
+Enable=1
+Sockets=HTTPREST
+
+[HTTPREST]
+Port=8181
+IPsBind=
+URIs=HTTPURI
+Security=1
+
+[HTTPURI]
+URL=/rest
+PrepareIn=99,01
+Instances=1,2
+CORSEnable=1
+AllowOrigin=http://localhost:4200
+
+; As rotas ficam em http://servidor:8181/rest/api/portalvendas/v1/...

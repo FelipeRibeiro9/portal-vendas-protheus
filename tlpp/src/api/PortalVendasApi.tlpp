@@ -1,0 +1,130 @@
+#include "tlpp-core.th"
+#include "tlpp-rest.th"
+
+namespace custom.portalvendas.api
+
+using namespace custom.portalvendas.service
+using namespace custom.portalvendas.util
+
+/*/{Protheus.doc} PortalVendasApi
+API REST do Portal de Vendas. Camada fina: lê a requisição, chama o serviço e padroniza a resposta.
+Base: /api/portalvendas/v1  (contrato completo em docs/api.md)
+@type class
+@author Felipe Ribeiro
+/*/
+class PortalVendasApi
+    @Get("/api/portalvendas/v1/clientes")
+    public method listarClientes()
+
+    @Get("/api/portalvendas/v1/clientes/:id")
+    public method obterCliente()
+
+    @Get("/api/portalvendas/v1/produtos")
+    public method listarProdutos()
+
+    @Get("/api/portalvendas/v1/condicoes-pagamento")
+    public method listarCondicoes()
+
+    @Get("/api/portalvendas/v1/pedidos")
+    public method listarPedidos()
+
+    @Get("/api/portalvendas/v1/pedidos/:numero")
+    public method obterPedido()
+
+    @Post("/api/portalvendas/v1/pedidos")
+    public method incluirPedido()
+
+    @Get("/api/portalvendas/v1/dashboard")
+    public method dashboard()
+endclass
+
+method listarClientes() class PortalVendasApi
+    local jQuery := oRest:getQueryRequest() as json
+    local oPag   := Paginacao():new(jQuery) as object
+    local jRet   as json
+
+    jRet := ClienteService():new():listar(oPag, ParametroTexto(jQuery, "search"))
+    RespostaHttp():lista(jRet["items"], jRet["hasNext"])
+return
+
+method obterCliente() class PortalVendasApi
+    local cId      := oRest:getPathParamsRequest()["id"] as character
+    local aPartes  := StrTokArr(cId + "-", "-") as array
+    local jCliente as json
+
+    jCliente := ClienteService():new():obter(aPartes[1], aPartes[2])
+    if jCliente == nil
+        RespostaHttp():erro(404, "CLIENTE_NAO_ENCONTRADO", "Cliente " + cId + " não encontrado.")
+    else
+        RespostaHttp():ok(jCliente)
+    endif
+return
+
+method listarProdutos() class PortalVendasApi
+    local jQuery := oRest:getQueryRequest() as json
+    local jRet   as json
+
+    jRet := ClienteService():new():listarProdutos(Paginacao():new(jQuery), ParametroTexto(jQuery, "search"))
+    RespostaHttp():lista(jRet["items"], jRet["hasNext"])
+return
+
+method listarCondicoes() class PortalVendasApi
+    RespostaHttp():lista(ClienteService():new():listarCondicoes(), .F.)
+return
+
+method listarPedidos() class PortalVendasApi
+    local jQuery  := oRest:getQueryRequest() as json
+    local cStatus := Lower(ParametroTexto(jQuery, "status")) as character
+    local jRet    as json
+
+    if !Empty(cStatus) .and. AScan({"aberto", "liberado", "faturado"}, cStatus) == 0
+        RespostaHttp():erro(400, "STATUS_INVALIDO", "Status deve ser aberto, liberado ou faturado.")
+        return
+    endif
+
+    jRet := PedidoService():new():listar(Paginacao():new(jQuery), cStatus, ParametroTexto(jQuery, "clienteId"), ParametroTexto(jQuery, "search"))
+    RespostaHttp():lista(jRet["items"], jRet["hasNext"])
+return
+
+method obterPedido() class PortalVendasApi
+    local cNumero := oRest:getPathParamsRequest()["numero"] as character
+    local jPedido as json
+
+    jPedido := PedidoService():new():obter(cNumero)
+    if jPedido == nil
+        RespostaHttp():erro(404, "PEDIDO_NAO_ENCONTRADO", "Pedido " + cNumero + " não encontrado.")
+    else
+        RespostaHttp():ok(jPedido)
+    endif
+return
+
+method incluirPedido() class PortalVendasApi
+    local jCorpo := JsonObject():new() as json
+    local cErro  := "" as character
+    local jRet   as json
+
+    cErro := jCorpo:fromJson(DecodeUTF8(oRest:getBodyRequest()))
+    if !Empty(cErro)
+        RespostaHttp():erro(400, "JSON_INVALIDO", "Corpo da requisição não é um JSON válido.", cErro)
+        return
+    endif
+
+    jRet := PedidoService():new():incluir(jCorpo)
+    if jRet["ok"]
+        RespostaHttp():ok(jRet["pedido"], 201)
+    else
+        RespostaHttp():erro(422, jRet["code"], jRet["message"], jRet["detailedMessage"])
+    endif
+return
+
+method dashboard() class PortalVendasApi
+    RespostaHttp():ok(PedidoService():new():dashboard())
+return
+
+static function ParametroTexto(jQuery as json, cNome as character) as character
+    local cValor := "" as character
+
+    if jQuery != nil .and. jQuery:HasProperty(cNome) .and. !Empty(jQuery[cNome])
+        cValor := AllTrim(DecodeUTF8(cValToChar(jQuery[cNome])))
+    endif
+return cValor

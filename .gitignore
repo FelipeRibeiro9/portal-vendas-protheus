@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.angular/
+coverage/
+*.log
+.DS_Store
+# artefatos do TDS / AppServer
+*.rpo
+*.ppo
+.vscode/launch.json

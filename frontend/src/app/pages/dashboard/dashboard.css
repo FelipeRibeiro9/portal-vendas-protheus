@@ -1,0 +1,6 @@
+.kpi { font-size: 2rem; font-weight: 700; margin: 0; color: var(--color-neutral-dark-90, #1d2426); }
+.po-row { margin-bottom: 16px; }
+.ranking { margin: 0; padding-left: 1.25rem; }
+.ranking li { padding: 6px 0; }
+.ranking li span { display: inline-block; min-width: 60%; }
+.erro { color: var(--color-feedback-negative-base, #be3e37); }

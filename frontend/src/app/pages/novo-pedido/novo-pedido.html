@@ -1,0 +1,39 @@
+<po-page-default p-title="Novo pedido de venda" [p-actions]="acoes">
+  @if (carregando() || salvando()) {
+    <po-loading-overlay [p-text]="salvando() ? 'Gravando pedido' : 'Carregando cadastros'"></po-loading-overlay>
+  }
+  <po-container>
+    <div class="po-row">
+      <po-combo class="po-md-8" name="cliente" p-label="Cliente" [p-options]="opcoesClientes()" [ngModel]="clienteId" (ngModelChange)="clienteId = $event" p-required></po-combo>
+      <po-select class="po-md-4" name="condicao" p-label="Condição de pagamento" [p-options]="opcoesCondicoes()" [ngModel]="condicaoPagamento" (ngModelChange)="condicaoPagamento = $event" p-required></po-select>
+    </div>
+  </po-container>
+
+  <po-container p-title="Itens">
+    @for (linha of linhas(); track $index; let i = $index) {
+      <div class="po-row linha">
+        <po-select
+          class="po-md-7"
+          [name]="'produto' + i"
+          [p-label]="'Produto ' + (i + 1)"
+          [p-options]="opcoesProdutos()"
+          [ngModel]="linha.produto"
+          (ngModelChange)="atualizarLinha(i, 'produto', $event)"
+        ></po-select>
+        <po-number
+          class="po-md-3"
+          [name]="'quantidade' + i"
+          p-label="Quantidade"
+          [p-min]="1"
+          [ngModel]="linha.quantidade"
+          (ngModelChange)="atualizarLinha(i, 'quantidade', $event)"
+        ></po-number>
+        <div class="po-md-2 remover">
+          <po-button p-label="Remover" p-kind="tertiary" p-danger="true" [p-disabled]="linhas().length === 1" (p-click)="removerLinha(i)"></po-button>
+        </div>
+      </div>
+    }
+    <po-button p-label="Adicionar item" p-icon="an an-plus" (p-click)="adicionarLinha()"></po-button>
+    <p class="total">Total: <strong>{{ moeda(total()) }}</strong></p>
+  </po-container>
+</po-page-default>

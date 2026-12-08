@@ -1,0 +1,177 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+
+namespace custom.portalvendas.service
+
+using namespace custom.portalvendas.util
+
+/*/{Protheus.doc} ClienteService
+Consultas de clientes (SA1) e produtos (SB1). Toda query usa FWExecStatement com
+parâmetros (? + SetString), sem concatenar texto vindo da requisição (evita SQL injection).
+@type class
+/*/
+class ClienteService
+    public method new() constructor
+    public method listar(oPag as object, cBusca as character) as json
+    public method obter(cCodigo as character, cLoja as character) as json
+    public method listarProdutos(oPag as object, cBusca as character) as json
+    public method listarCondicoes() as array
+endclass
+
+method new() class ClienteService
+return self
+
+method listar(oPag as object, cBusca as character) class ClienteService
+    local cQuery   := "" as character
+    local cAlias   := "" as character
+    local oStmt    as object
+    local aItens   := {} as array
+    local lHasNext := .F. as logical
+    local jRet     := JsonObject():new() as json
+    local nParam   := 1 as numeric
+    local nI       := 0 as numeric
+
+    cQuery := " SELECT A1_COD, A1_LOJA, A1_NOME, A1_NREDUZ, A1_CGC, A1_MUN, A1_EST, A1_EMAIL, A1_LC, A1_MSBLQL "
+    cQuery += "   FROM " + RetSqlName("SA1") + " SA1 "
+    cQuery += "  WHERE SA1.A1_FILIAL = ? "
+    cQuery += "    AND SA1.D_E_L_E_T_ = ' ' "
+    if !Empty(cBusca)
+        cQuery += " AND ( UPPER(SA1.A1_NOME) LIKE ? OR UPPER(SA1.A1_NREDUZ) LIKE ? "
+        cQuery += "       OR SA1.A1_CGC LIKE ? OR SA1.A1_COD LIKE ? OR UPPER(SA1.A1_MUN) LIKE ? ) "
+    endif
+    cQuery += "  ORDER BY A1_COD, A1_LOJA "
+
+    oStmt := FWExecStatement():New(ChangeQuery(cQuery))
+    oStmt:SetString(nParam++, xFilial("SA1"))
+    if !Empty(cBusca)
+        for nI := 1 to 5 // o mesmo termo para nome, fantasia, CNPJ, código e cidade
+            oStmt:SetString(nParam++, "%" + Upper(AllTrim(cBusca)) + "%")
+        next
+    endif
+
+    cAlias := oStmt:OpenAlias()
+    lHasNext := LerPagina(cAlias, oPag, {|| AAdd(aItens, ClienteParaJson(cAlias)) })
+    (cAlias)->(DbCloseArea())
+    oStmt:Destroy()
+
+    jRet["items"]   := aItens
+    jRet["hasNext"] := lHasNext
+return jRet
+
+method obter(cCodigo as character, cLoja as character) class ClienteService
+    local jCliente as json
+    local cAlias   := "" as character
+    local oStmt    as object
+    local cQuery   := "" as character
+
+    cQuery := " SELECT A1_COD, A1_LOJA, A1_NOME, A1_NREDUZ, A1_CGC, A1_MUN, A1_EST, A1_EMAIL, A1_LC, A1_MSBLQL "
+    cQuery += "   FROM " + RetSqlName("SA1") + " SA1 "
+    cQuery += "  WHERE SA1.A1_FILIAL = ? AND SA1.A1_COD = ? AND SA1.A1_LOJA = ? AND SA1.D_E_L_E_T_ = ' ' "
+
+    oStmt := FWExecStatement():New(ChangeQuery(cQuery))
+    oStmt:SetString(1, xFilial("SA1"))
+    oStmt:SetString(2, PadR(cCodigo, TamSX3("A1_COD")[1]))
+    oStmt:SetString(3, PadR(cLoja, TamSX3("A1_LOJA")[1]))
+    cAlias := oStmt:OpenAlias()
+
+    if !(cAlias)->(Eof())
+        jCliente := ClienteParaJson(cAlias)
+    endif
+    (cAlias)->(DbCloseArea())
+    oStmt:Destroy()
+return jCliente
+
+method listarProdutos(oPag as object, cBusca as character) class ClienteService
+    local cQuery   := "" as character
+    local cAlias   := "" as character
+    local oStmt    as object
+    local aItens   := {} as array
+    local lHasNext := .F. as logical
+    local jRet     := JsonObject():new() as json
+
+    cQuery := " SELECT B1_COD, B1_DESC, B1_UM, B1_PRV1 "
+    cQuery += "   FROM " + RetSqlName("SB1") + " SB1 "
+    cQuery += "  WHERE SB1.B1_FILIAL = ? AND SB1.B1_MSBLQL <> '1' AND SB1.D_E_L_E_T_ = ' ' "
+    if !Empty(cBusca)
+        cQuery += " AND ( SB1.B1_COD LIKE ? OR UPPER(SB1.B1_DESC) LIKE ? ) "
+    endif
+    cQuery += "  ORDER BY B1_COD "
+
+    oStmt := FWExecStatement():New(ChangeQuery(cQuery))
+    oStmt:SetString(1, xFilial("SB1"))
+    if !Empty(cBusca)
+        oStmt:SetString(2, "%" + Upper(AllTrim(cBusca)) + "%")
+        oStmt:SetString(3, "%" + Upper(AllTrim(cBusca)) + "%")
+    endif
+
+    cAlias := oStmt:OpenAlias()
+    lHasNext := LerPagina(cAlias, oPag, {|| AAdd(aItens, ProdutoParaJson(cAlias)) })
+    (cAlias)->(DbCloseArea())
+    oStmt:Destroy()
+
+    jRet["items"]   := aItens
+    jRet["hasNext"] := lHasNext
+return jRet
+
+method listarCondicoes() class ClienteService
+    local aItens := {} as array
+    local jCond  as json
+
+    SE4->(DbSetOrder(1)) // E4_FILIAL + E4_CODIGO
+    SE4->(DbSeek(xFilial("SE4")))
+    while !SE4->(Eof()) .and. SE4->E4_FILIAL == xFilial("SE4")
+        if SE4->E4_MSBLQL != "1"
+            jCond := JsonObject():new()
+            jCond["codigo"]    := AllTrim(SE4->E4_CODIGO)
+            jCond["descricao"] := AllTrim(SE4->E4_DESCRI)
+            AAdd(aItens, jCond)
+        endif
+        SE4->(DbSkip())
+    enddo
+return aItens
+
+/*/{Protheus.doc} LerPagina
+Pula os registros das páginas anteriores e executa bLinha para cada registro da página.
+Lê um registro a mais para saber se existe próxima página (hasNext), sem precisar de COUNT.
+A paginação é feita no AppServer para funcionar em qualquer banco suportado (SQL Server, Oracle, PostgreSQL).
+/*/
+function LerPagina(cAlias as character, oPag as object, bLinha as codeblock) as logical
+    local nPular := oPag:registrosAPular() as numeric
+    local nLidos := 0 as numeric
+
+    while !(cAlias)->(Eof()) .and. nPular > 0
+        (cAlias)->(DbSkip())
+        nPular--
+    enddo
+
+    while !(cAlias)->(Eof()) .and. nLidos < oPag:nPageSize
+        Eval(bLinha)
+        nLidos++
+        (cAlias)->(DbSkip())
+    enddo
+return !(cAlias)->(Eof())
+
+static function ClienteParaJson(cAlias as character) as json
+    local jCli := JsonObject():new() as json
+
+    jCli["id"]            := AllTrim((cAlias)->A1_COD) + "-" + AllTrim((cAlias)->A1_LOJA)
+    jCli["codigo"]        := AllTrim((cAlias)->A1_COD)
+    jCli["loja"]          := AllTrim((cAlias)->A1_LOJA)
+    jCli["nome"]          := AllTrim((cAlias)->A1_NOME)
+    jCli["nomeFantasia"]  := AllTrim((cAlias)->A1_NREDUZ)
+    jCli["cnpj"]          := AllTrim((cAlias)->A1_CGC)
+    jCli["cidade"]        := AllTrim((cAlias)->A1_MUN)
+    jCli["uf"]            := AllTrim((cAlias)->A1_EST)
+    jCli["email"]         := AllTrim((cAlias)->A1_EMAIL)
+    jCli["limiteCredito"] := (cAlias)->A1_LC
+    jCli["bloqueado"]     := (cAlias)->A1_MSBLQL == "1"
+return jCli
+
+static function ProdutoParaJson(cAlias as character) as json
+    local jProd := JsonObject():new() as json
+
+    jProd["codigo"]    := AllTrim((cAlias)->B1_COD)
+    jProd["descricao"] := AllTrim((cAlias)->B1_DESC)
+    jProd["unidade"]   := AllTrim((cAlias)->B1_UM)
+    jProd["preco"]     := (cAlias)->B1_PRV1
+return jProd
