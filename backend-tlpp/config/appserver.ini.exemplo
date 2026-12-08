@@ -1,0 +1,26 @@
+; Exemplo de configuração do servidor REST TLPP (appserver.ini).
+; Ajuste ambiente, porta, empresa/filial e caminhos para o seu Protheus.
+; Referência: TDN > TLPP > REST > Configuração do servidor HTTP.
+
+[HTTPSERVER]
+Enable=1
+Servers=PORTAL_REST
+
+[PORTAL_REST]
+Port=8181
+Locations=HTTP_ROOT
+Security=1                      ; exige autenticação (Basic ou OAuth2 do Protheus)
+
+[HTTP_ROOT]
+Path=/
+RootPath=C:\TOTVS\Protheus\protheus_data\web\portal   ; build do Angular (opcional)
+ThreadPool=PORTAL_THREADS
+
+[PORTAL_THREADS]
+Environment=P12
+MinThreads=1
+MaxThreads=4
+MinFreeThreads=1
+GrowthFactor=1
+InactiveTimeout=30000
+AcceptTimeout=10000

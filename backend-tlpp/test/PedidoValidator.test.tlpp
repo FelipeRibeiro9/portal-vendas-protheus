@@ -1,0 +1,121 @@
+#include "tlpp-core.th"
+#include "tlpp-probat.th"
+
+namespace test.portal.vendas
+
+using namespace tlpp.probat
+using namespace portal.vendas.model
+
+/*/{Protheus.doc} test_PedidoValidator
+Testes unitários (PROBAT) das regras puras do pedido de venda.
+Rodam sem banco: basta compilar e executar o PROBAT no AppServer.
+@type class
+@author Felipe Ribeiro
+/*/
+@TestFixture(owner='portal-vendas', target='portal.vendas.model.PedidoValidator')
+Class test_PedidoValidator
+
+    Public Method new() Constructor
+
+    @Test('pedido válido passa sem erros')
+    Public Method pedidoValido()
+
+    @Test('pedido sem itens é rejeitado')
+    Public Method semItens()
+
+    @Test('cliente, loja e condição de pagamento são obrigatórios')
+    Public Method cabecalhoObrigatorio()
+
+    @Test('quantidade e preço precisam ser positivos')
+    Public Method quantidadeEPrecoPositivos()
+
+    @Test('produto repetido no mesmo pedido é rejeitado')
+    Public Method produtoRepetido()
+
+    @Test('total soma as linhas arredondadas em centavos')
+    Public Method totalArredondado()
+
+    Private Method pedidoBase() as Json
+    Private Method item(cProduto as Character, nQtd as Numeric, nPreco as Numeric) as Json
+
+EndClass
+
+Method new() Class test_PedidoValidator
+Return Self
+
+Method pedidoBase() Class test_PedidoValidator
+    Local jPedido := JsonObject():New() as Json
+
+    jPedido["cliente"]           := "000001"
+    jPedido["loja"]              := "01"
+    jPedido["condicaoPagamento"] := "001"
+    jPedido["itens"]             := {::item("PA0001", 2, 150.90)}
+
+Return jPedido
+
+Method item(cProduto as Character, nQtd as Numeric, nPreco as Numeric) Class test_PedidoValidator
+    Local jItem := JsonObject():New() as Json
+
+    jItem["produto"]       := cProduto
+    jItem["quantidade"]    := nQtd
+    jItem["precoUnitario"] := nPreco
+
+Return jItem
+
+Method pedidoValido() Class test_PedidoValidator
+    Local oVal := PedidoValidator():new() as Object
+
+    assertTrue(oVal:validar(::pedidoBase()))
+    assertEquals(0, Len(oVal:aErros))
+Return
+
+Method semItens() Class test_PedidoValidator
+    Local oVal    := PedidoValidator():new() as Object
+    Local jPedido := ::pedidoBase() as Json
+
+    jPedido["itens"] := {}
+
+    assertFalse(oVal:validar(jPedido))
+    assertEquals("O pedido precisa ter pelo menos um item.", oVal:aErros[1])
+Return
+
+Method cabecalhoObrigatorio() Class test_PedidoValidator
+    Local oVal    := PedidoValidator():new() as Object
+    Local jPedido := ::pedidoBase() as Json
+
+    jPedido["cliente"]           := ""
+    jPedido["condicaoPagamento"] := ""
+
+    assertFalse(oVal:validar(jPedido))
+    assertEquals(2, Len(oVal:aErros))
+Return
+
+Method quantidadeEPrecoPositivos() Class test_PedidoValidator
+    Local oVal    := PedidoValidator():new() as Object
+    Local jPedido := ::pedidoBase() as Json
+
+    jPedido["itens"] := {::item("PA0001", 0, 10), ::item("PA0002", 1, -5)}
+
+    assertFalse(oVal:validar(jPedido))
+    assertEquals(2, Len(oVal:aErros))
+    assertEquals("Item 1: a quantidade deve ser maior que zero.", oVal:aErros[1])
+    assertEquals("Item 2: o preço unitário deve ser maior que zero.", oVal:aErros[2])
+Return
+
+Method produtoRepetido() Class test_PedidoValidator
+    Local oVal    := PedidoValidator():new() as Object
+    Local jPedido := ::pedidoBase() as Json
+
+    jPedido["itens"] := {::item("PA0001", 1, 10), ::item("PA0001", 3, 10)}
+
+    assertFalse(oVal:validar(jPedido))
+    assertEquals(1, Len(oVal:aErros))
+Return
+
+Method totalArredondado() Class test_PedidoValidator
+    Local oVal   := PedidoValidator():new() as Object
+    Local aItens := {::item("PA0001", 3, 19.99), ::item("PA0002", 2.5, 10.333)} as Array
+
+    // 3 x 19,99 = 59,97 ; 2,5 x 10,333 = 25,8325 -> 25,83 ; total 85,80
+    assertEquals(85.80, oVal:calcularTotal(aItens))
+Return

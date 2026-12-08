@@ -1,0 +1,93 @@
+#include "tlpp-core.th"
+#include "tlpp-rest.th"
+
+namespace portal.vendas.api
+
+using namespace portal.vendas.util
+using namespace portal.vendas.service
+using namespace portal.vendas.repository
+
+/*/{Protheus.doc} getPedidos
+GET /api/portal-vendas/v1/pedidos?status=aberto&cliente=000001&page=1&pageSize=20
+status: aberto | liberado | bloqueado | faturado
+@type function
+@author Felipe Ribeiro
+/*/
+@Get("/api/portal-vendas/v1/pedidos")
+Function getPedidos() as Logical
+    Local jQuery   := oRest:getQueryRequest() as Json
+    Local oPag     := Paginacao():new(jQuery) as Object
+    Local cStatus  := IIf(jQuery:hasProperty("status") , Lower(jQuery["status"]), "") as Character
+    Local cCliente := IIf(jQuery:hasProperty("cliente"), jQuery["cliente"], "") as Character
+    Local aResult  := {} as Array
+
+    If !Empty(cStatus) .And. !(cStatus $ "aberto|liberado|bloqueado|faturado")
+        Return ApiResponse():erro(400, "STATUS_INVALIDO", "Status inválido.", "Use aberto, liberado, bloqueado ou faturado.")
+    EndIf
+
+    aResult := PedidoRepository():new():listar(cStatus, cCliente, oPag)
+
+Return ApiResponse():lista(aResult[1], aResult[2])
+
+/*/{Protheus.doc} getPedido
+GET /api/portal-vendas/v1/pedidos/:numero
+@type function
+@author Felipe Ribeiro
+/*/
+@Get("/api/portal-vendas/v1/pedidos/:numero")
+Function getPedido() as Logical
+    Local jPath   := oRest:getPathParamsRequest() as Json
+    Local jPedido := PedidoRepository():new():buscar(jPath["numero"]) as Json
+
+    If jPedido == Nil
+        Return ApiResponse():erro(404, "PEDIDO_NAO_ENCONTRADO", "Pedido não encontrado.", jPath["numero"])
+    EndIf
+
+Return ApiResponse():ok(jPedido)
+
+/*/{Protheus.doc} postPedido
+POST /api/portal-vendas/v1/pedidos
+Corpo:
+{
+  "cliente": "000001", "loja": "01", "condicaoPagamento": "001",
+  "itens": [ { "produto": "PA0001", "quantidade": 2, "precoUnitario": 150.90 } ]
+}
+@type function
+@author Felipe Ribeiro
+/*/
+@Post("/api/portal-vendas/v1/pedidos")
+Function postPedido() as Logical
+    Local jBody   := JsonObject():New() as Json
+    Local cErro   := jBody:fromJson(oRest:getBodyRequest()) as Character
+    Local aResult := {} as Array
+
+    If !Empty(cErro)
+        Return ApiResponse():erro(400, "JSON_INVALIDO", "O corpo enviado não é um JSON válido.", cErro)
+    EndIf
+
+    aResult := PedidoService():new():criar(jBody)
+
+Return ApiResponse():ok(aResult[2], aResult[1])
+
+/*/{Protheus.doc} deletePedido
+DELETE /api/portal-vendas/v1/pedidos/:numero
+Cancela (exclui) um pedido ainda não faturado.
+@type function
+@author Felipe Ribeiro
+/*/
+@Delete("/api/portal-vendas/v1/pedidos/:numero")
+Function deletePedido() as Logical
+    Local jPath   := oRest:getPathParamsRequest() as Json
+    Local aResult := PedidoService():new():cancelar(jPath["numero"]) as Array
+
+Return ApiResponse():ok(aResult[2], aResult[1])
+
+/*/{Protheus.doc} getResumo
+GET /api/portal-vendas/v1/dashboard/resumo
+Indicadores do mês corrente para o painel inicial.
+@type function
+@author Felipe Ribeiro
+/*/
+@Get("/api/portal-vendas/v1/dashboard/resumo")
+Function getResumo() as Logical
+Return ApiResponse():ok(PedidoRepository():new():resumo())

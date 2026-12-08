@@ -1,0 +1,40 @@
+#include "tlpp-core.th"
+#include "tlpp-rest.th"
+
+namespace portal.vendas.api
+
+using namespace portal.vendas.util
+using namespace portal.vendas.repository
+
+/*/{Protheus.doc} getClientes
+GET /api/portal-vendas/v1/clientes?search=&page=1&pageSize=20
+@type function
+@author Felipe Ribeiro
+/*/
+@Get("/api/portal-vendas/v1/clientes")
+Function getClientes() as Logical
+    Local jQuery  := oRest:getQueryRequest() as Json
+    Local oPag    := Paginacao():new(jQuery) as Object
+    Local cBusca  := IIf(jQuery:hasProperty("search"), jQuery["search"], "") as Character
+    Local aResult := {} as Array
+
+    aResult := ClienteRepository():new():listar(cBusca, oPag)
+
+Return ApiResponse():lista(aResult[1], aResult[2])
+
+/*/{Protheus.doc} getCliente
+GET /api/portal-vendas/v1/clientes/:codigo/:loja
+@type function
+@author Felipe Ribeiro
+/*/
+@Get("/api/portal-vendas/v1/clientes/:codigo/:loja")
+Function getCliente() as Logical
+    Local jPath    := oRest:getPathParamsRequest() as Json
+    Local jCliente := Nil as Json
+
+    jCliente := ClienteRepository():new():buscar(jPath["codigo"], jPath["loja"])
+    If jCliente == Nil
+        Return ApiResponse():erro(404, "CLIENTE_NAO_ENCONTRADO", "Cliente não encontrado.", jPath["codigo"] + "/" + jPath["loja"])
+    EndIf
+
+Return ApiResponse():ok(jCliente)

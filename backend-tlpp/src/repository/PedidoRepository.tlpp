@@ -1,0 +1,321 @@
+#include "tlpp-core.th"
+
+namespace portal.vendas.repository
+
+using namespace portal.vendas.util
+
+/*/{Protheus.doc} PedidoRepository
+Pedidos de venda: cabeçalho (SC5) e itens (SC6).
+Leitura via SQL parametrizado; gravação SEMPRE via ExecAuto da MATA410,
+para que o Protheus aplique todas as regras padrão (TES, impostos,
+reserva de estoque, pontos de entrada etc.).
+@type class
+@author Felipe Ribeiro
+/*/
+Class PedidoRepository
+
+    Public Method new() Constructor
+    Public Method listar(cStatus as Character, cCliente as Character, oPag as Object) as Array
+    Public Method buscar(cNumero as Character) as Json
+    Public Method incluir(jPedido as Json) as Array
+    Public Method excluir(cNumero as Character) as Array
+    Public Method resumo() as Json
+
+    Private Method filtroStatus(cStatus as Character) as Character
+    Private Method sqlStatus() as Character
+    Private Method itens(cNumero as Character) as Array
+    Private Method erroExecAuto() as Character
+
+EndClass
+
+Method new() Class PedidoRepository
+Return Self
+
+/*/{Protheus.doc} sqlStatus
+Mesma legenda da tela padrão de pedidos (MATA410).
+/*/
+Method sqlStatus() Class PedidoRepository
+    Local cCase := "" as Character
+
+    cCase := "CASE WHEN C5_NOTA <> ' ' THEN 'faturado' "
+    cCase += "     WHEN C5_BLQ <> ' ' THEN 'bloqueado' "
+    cCase += "     WHEN C5_LIBEROK <> ' ' THEN 'liberado' "
+    cCase += "     ELSE 'aberto' END"
+
+Return cCase
+
+Method filtroStatus(cStatus as Character) Class PedidoRepository
+    Local cFiltro := "" as Character
+
+    Do Case
+        Case cStatus == "faturado"
+            cFiltro := " AND C5_NOTA <> ' ' "
+        Case cStatus == "bloqueado"
+            cFiltro := " AND C5_NOTA = ' ' AND C5_BLQ <> ' ' "
+        Case cStatus == "liberado"
+            cFiltro := " AND C5_NOTA = ' ' AND C5_BLQ = ' ' AND C5_LIBEROK <> ' ' "
+        Case cStatus == "aberto"
+            cFiltro := " AND C5_NOTA = ' ' AND C5_BLQ = ' ' AND C5_LIBEROK = ' ' "
+    EndCase
+
+Return cFiltro
+
+/*/{Protheus.doc} listar
+Retorna { aItems, lHasNext } com os pedidos mais recentes primeiro.
+/*/
+Method listar(cStatus as Character, cCliente as Character, oPag as Object) Class PedidoRepository
+    Local cQuery := "" as Character
+    Local cAlias := "" as Character
+    Local oStmt  := Nil as Object
+    Local aItems := {} as Array
+    Local jItem  := Nil as Json
+    Local nLinha := 0  as Numeric
+    Local nParam := 3  as Numeric
+    Local lNext  := .F. as Logical
+
+    Default cStatus  := ""
+    Default cCliente := ""
+
+    cQuery := "SELECT C5_NUM, C5_EMISSAO, C5_CLIENTE, C5_LOJACLI, C5_CONDPAG, A1_NOME, "
+    cQuery += "       " + ::sqlStatus() + " STATUS, "
+    cQuery += "       (SELECT SUM(C6_VALOR) FROM " + RetSqlName("SC6") + " SC6 "
+    cQuery += "         WHERE C6_FILIAL = C5_FILIAL AND C6_NUM = C5_NUM AND SC6.D_E_L_E_T_ = ' ') TOTAL "
+    cQuery += "  FROM " + RetSqlName("SC5") + " SC5 "
+    cQuery += " INNER JOIN " + RetSqlName("SA1") + " SA1 "
+    cQuery += "    ON A1_FILIAL = ? AND A1_COD = C5_CLIENTE AND A1_LOJA = C5_LOJACLI AND SA1.D_E_L_E_T_ = ' ' "
+    cQuery += " WHERE C5_FILIAL = ? "
+    cQuery += "   AND SC5.D_E_L_E_T_ = ' ' "
+    cQuery += ::filtroStatus(cStatus)
+    If !Empty(cCliente)
+        cQuery += " AND C5_CLIENTE = ? "
+    EndIf
+    cQuery += " ORDER BY C5_EMISSAO DESC, C5_NUM DESC "
+
+    oStmt := FWExecStatement():New(ChangeQuery(cQuery))
+    oStmt:SetString(1, xFilial("SA1"))
+    oStmt:SetString(2, xFilial("SC5"))
+    If !Empty(cCliente)
+        oStmt:SetString(nParam, PadR(cCliente, TamSX3("C5_CLIENTE")[1]))
+    EndIf
+
+    cAlias := oStmt:OpenAlias()
+
+    While (cAlias)->(!Eof())
+        nLinha++
+        If nLinha > oPag:fim()
+            lNext := .T.
+            Exit
+        EndIf
+        If nLinha >= oPag:inicio()
+            jItem := JsonObject():New()
+            jItem["numero"]            := AllTrim((cAlias)->C5_NUM)
+            jItem["emissao"]           := FWTimeStamp(5, SToD((cAlias)->C5_EMISSAO), "00:00:00")
+            jItem["cliente"]           := AllTrim((cAlias)->C5_CLIENTE)
+            jItem["loja"]              := AllTrim((cAlias)->C5_LOJACLI)
+            jItem["nomeCliente"]       := AllTrim((cAlias)->A1_NOME)
+            jItem["condicaoPagamento"] := AllTrim((cAlias)->C5_CONDPAG)
+            jItem["status"]            := AllTrim((cAlias)->STATUS)
+            jItem["total"]             := (cAlias)->TOTAL
+            aAdd(aItems, jItem)
+        EndIf
+        (cAlias)->(DbSkip())
+    EndDo
+
+    (cAlias)->(DbCloseArea())
+    oStmt:Destroy()
+    FreeObj(oStmt)
+
+Return {aItems, lNext}
+
+/*/{Protheus.doc} buscar
+Pedido completo com itens, ou Nil quando não existe.
+/*/
+Method buscar(cNumero as Character) Class PedidoRepository
+    Local jPedido := Nil as Json
+    Local aArea   := FWGetArea() as Array
+    Local aItens  := {} as Array
+    Local nTotal  := 0  as Numeric
+    Local nI      := 0  as Numeric
+
+    DbSelectArea("SC5")
+    SC5->(DbSetOrder(1)) // C5_FILIAL + C5_NUM
+    If SC5->(MsSeek(xFilial("SC5") + PadR(cNumero, TamSX3("C5_NUM")[1])))
+        aItens := ::itens(SC5->C5_NUM)
+        For nI := 1 To Len(aItens)
+            nTotal += aItens[nI]["total"]
+        Next nI
+
+        jPedido := JsonObject():New()
+        jPedido["numero"]            := AllTrim(SC5->C5_NUM)
+        jPedido["emissao"]           := FWTimeStamp(5, SC5->C5_EMISSAO, "00:00:00")
+        jPedido["cliente"]           := AllTrim(SC5->C5_CLIENTE)
+        jPedido["loja"]              := AllTrim(SC5->C5_LOJACLI)
+        jPedido["nomeCliente"]       := AllTrim(Posicione("SA1", 1, xFilial("SA1") + SC5->C5_CLIENTE + SC5->C5_LOJACLI, "A1_NOME"))
+        jPedido["condicaoPagamento"] := AllTrim(SC5->C5_CONDPAG)
+        jPedido["notaFiscal"]        := AllTrim(SC5->C5_NOTA)
+        jPedido["status"]            := IIf(!Empty(SC5->C5_NOTA), "faturado", IIf(!Empty(SC5->C5_BLQ), "bloqueado", IIf(!Empty(SC5->C5_LIBEROK), "liberado", "aberto")))
+        jPedido["itens"]             := aItens
+        jPedido["total"]             := Round(nTotal, 2)
+    EndIf
+
+    FWRestArea(aArea)
+Return jPedido
+
+Method itens(cNumero as Character) Class PedidoRepository
+    Local aItens := {} as Array
+    Local jItem  := Nil as Json
+
+    DbSelectArea("SC6")
+    SC6->(DbSetOrder(1)) // C6_FILIAL + C6_NUM + C6_ITEM + C6_PRODUTO
+    SC6->(MsSeek(xFilial("SC6") + cNumero))
+    While SC6->(!Eof()) .And. SC6->(C6_FILIAL + C6_NUM) == xFilial("SC6") + cNumero
+        jItem := JsonObject():New()
+        jItem["item"]          := SC6->C6_ITEM
+        jItem["produto"]       := AllTrim(SC6->C6_PRODUTO)
+        jItem["descricao"]     := AllTrim(SC6->C6_DESCRI)
+        jItem["quantidade"]    := SC6->C6_QTDVEN
+        jItem["precoUnitario"] := SC6->C6_PRCVEN
+        jItem["total"]         := SC6->C6_VALOR
+        jItem["tes"]           := SC6->C6_TES
+        aAdd(aItens, jItem)
+        SC6->(DbSkip())
+    EndDo
+
+Return aItens
+
+/*/{Protheus.doc} incluir
+Inclui o pedido via MATA410 (opção 3). Retorna { lOk, cNumero, cErro }.
+O TES vem do parâmetro MV_XTESPV (padrão 501), configurável por empresa.
+/*/
+Method incluir(jPedido as Json) Class PedidoRepository
+    Local aCabec  := {} as Array
+    Local aItens  := {} as Array
+    Local aLinha  := {} as Array
+    Local aJItens := jPedido["itens"] as Array
+    Local cTes    := SuperGetMV("MV_XTESPV", .F., "501") as Character
+    Local cNumero := "" as Character
+    Local nI      := 0  as Numeric
+
+    Private lMsErroAuto    := .F.
+    Private lAutoErrNoFile := .T.
+
+    cNumero := GetSxeNum("SC5", "C5_NUM")
+
+    aAdd(aCabec, {"C5_NUM"    , cNumero                                  , Nil})
+    aAdd(aCabec, {"C5_TIPO"   , "N"                                      , Nil})
+    aAdd(aCabec, {"C5_CLIENTE", PadR(jPedido["cliente"], TamSX3("C5_CLIENTE")[1]), Nil})
+    aAdd(aCabec, {"C5_LOJACLI", PadR(jPedido["loja"], TamSX3("C5_LOJACLI")[1])   , Nil})
+    aAdd(aCabec, {"C5_CONDPAG", PadR(jPedido["condicaoPagamento"], TamSX3("C5_CONDPAG")[1]), Nil})
+    aAdd(aCabec, {"C5_EMISSAO", dDataBase                                , Nil})
+
+    For nI := 1 To Len(aJItens)
+        aLinha := {}
+        aAdd(aLinha, {"C6_ITEM"   , StrZero(nI, TamSX3("C6_ITEM")[1])                       , Nil})
+        aAdd(aLinha, {"C6_PRODUTO", PadR(aJItens[nI]["produto"], TamSX3("C6_PRODUTO")[1])   , Nil})
+        aAdd(aLinha, {"C6_QTDVEN" , aJItens[nI]["quantidade"]                                , Nil})
+        aAdd(aLinha, {"C6_PRCVEN" , aJItens[nI]["precoUnitario"]                             , Nil})
+        aAdd(aLinha, {"C6_VALOR"  , Round(aJItens[nI]["quantidade"] * aJItens[nI]["precoUnitario"], 2), Nil})
+        aAdd(aLinha, {"C6_TES"    , cTes                                                      , Nil})
+        aAdd(aItens, aLinha)
+    Next nI
+
+    Begin Transaction
+        MSExecAuto({|a, b, c| MATA410(a, b, c)}, aCabec, aItens, 3)
+
+        If lMsErroAuto
+            RollBackSX8()
+            DisarmTransaction()
+        Else
+            ConfirmSX8()
+        EndIf
+    End Transaction
+
+    If lMsErroAuto
+        Return {.F., "", ::erroExecAuto()}
+    EndIf
+
+Return {.T., cNumero, ""}
+
+/*/{Protheus.doc} excluir
+Exclui o pedido via MATA410 (opção 5). Só pedidos ainda não faturados.
+/*/
+Method excluir(cNumero as Character) Class PedidoRepository
+    Local aCabec := {} as Array
+    Local aItens := {} as Array
+
+    Private lMsErroAuto    := .F.
+    Private lAutoErrNoFile := .T.
+
+    aAdd(aCabec, {"C5_NUM", PadR(cNumero, TamSX3("C5_NUM")[1]), Nil})
+
+    MSExecAuto({|a, b, c| MATA410(a, b, c)}, aCabec, aItens, 5)
+
+    If lMsErroAuto
+        Return {.F., ::erroExecAuto()}
+    EndIf
+
+Return {.T., ""}
+
+/*/{Protheus.doc} resumo
+Indicadores do painel: quantidade por status e faturamento do mês.
+/*/
+Method resumo() Class PedidoRepository
+    Local cQuery   := "" as Character
+    Local cAlias   := "" as Character
+    Local oStmt    := Nil as Object
+    Local jResumo  := JsonObject():New() as Json
+    Local jStatus  := JsonObject():New() as Json
+    Local nTotal   := 0 as Numeric
+    Local nPedidos := 0 as Numeric
+
+    jStatus["aberto"]    := 0
+    jStatus["liberado"]  := 0
+    jStatus["bloqueado"] := 0
+    jStatus["faturado"]  := 0
+
+    cQuery := "SELECT " + ::sqlStatus() + " STATUS, COUNT(*) QTD, "
+    cQuery += "       SUM((SELECT SUM(C6_VALOR) FROM " + RetSqlName("SC6") + " SC6 "
+    cQuery += "             WHERE C6_FILIAL = C5_FILIAL AND C6_NUM = C5_NUM AND SC6.D_E_L_E_T_ = ' ')) TOTAL "
+    cQuery += "  FROM " + RetSqlName("SC5") + " SC5 "
+    cQuery += " WHERE C5_FILIAL = ? AND SC5.D_E_L_E_T_ = ' ' "
+    cQuery += "   AND C5_EMISSAO BETWEEN ? AND ? "
+    cQuery += " GROUP BY " + ::sqlStatus()
+
+    oStmt := FWExecStatement():New(ChangeQuery(cQuery))
+    oStmt:SetString(1, xFilial("SC5"))
+    oStmt:SetString(2, DToS(FirstDate(dDataBase)))
+    oStmt:SetString(3, DToS(LastDate(dDataBase)))
+
+    cAlias := oStmt:OpenAlias()
+    While (cAlias)->(!Eof())
+        jStatus[AllTrim((cAlias)->STATUS)] := (cAlias)->QTD
+        nPedidos += (cAlias)->QTD
+        If AllTrim((cAlias)->STATUS) == "faturado"
+            nTotal += (cAlias)->TOTAL
+        EndIf
+        (cAlias)->(DbSkip())
+    EndDo
+    (cAlias)->(DbCloseArea())
+    oStmt:Destroy()
+    FreeObj(oStmt)
+
+    jResumo["competencia"]      := Left(DToS(dDataBase), 6)
+    jResumo["pedidosNoMes"]     := nPedidos
+    jResumo["faturadoNoMes"]    := Round(nTotal, 2)
+    jResumo["pedidosPorStatus"] := jStatus
+
+Return jResumo
+
+/*/{Protheus.doc} erroExecAuto
+Junta as mensagens do ExecAuto em texto (sem gerar arquivo em disco).
+/*/
+Method erroExecAuto() Class PedidoRepository
+    Local aLog := GetAutoGRLog() as Array
+    Local cMsg := "" as Character
+    Local nI   := 0  as Numeric
+
+    For nI := 1 To Len(aLog)
+        cMsg += AllTrim(aLog[nI]) + " "
+    Next nI
+
+Return AllTrim(cMsg)

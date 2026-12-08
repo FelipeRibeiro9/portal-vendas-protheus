@@ -1,0 +1,57 @@
+#include "tlpp-core.th"
+#include "tlpp-rest.th"
+
+namespace portal.vendas.util
+
+/*/{Protheus.doc} ApiResponse
+Padroniza as respostas REST no formato do Guia de API TOTVS:
+  - listas:  { "items": [...], "hasNext": .T./.F. }
+  - erros:   { "code": "...", "message": "...", "detailedMessage": "..." }
+@type class
+@author Felipe Ribeiro
+/*/
+Class ApiResponse
+
+    Public Method new() Constructor
+
+    Public Static Method ok(jBody as Json, nStatus as Numeric) as Logical
+    Public Static Method lista(aItems as Array, lHasNext as Logical) as Logical
+    Public Static Method erro(nStatus as Numeric, cCode as Character, cMessage as Character, cDetail as Character) as Logical
+
+EndClass
+
+Method new() Class ApiResponse
+Return Self
+
+/*/{Protheus.doc} ok
+Envia um objeto JSON com o status informado (padrão 200).
+/*/
+Method ok(jBody as Json, nStatus as Numeric) Class ApiResponse
+    Default nStatus := 200
+
+    oRest:setKeyHeaderResponse("Content-Type", "application/json; charset=utf-8")
+    oRest:setStatusCode(nStatus)
+    oRest:setResponse(jBody:toJson())
+Return .T.
+
+/*/{Protheus.doc} lista
+Envia uma lista paginada.
+/*/
+Method lista(aItems as Array, lHasNext as Logical) Class ApiResponse
+    Local jBody := JsonObject():New() as Json
+
+    jBody["items"]   := aItems
+    jBody["hasNext"] := lHasNext
+Return ApiResponse():ok(jBody, 200)
+
+/*/{Protheus.doc} erro
+Envia um erro no padrão TOTVS. Nunca devolve stack trace ao cliente.
+/*/
+Method erro(nStatus as Numeric, cCode as Character, cMessage as Character, cDetail as Character) Class ApiResponse
+    Local jBody := JsonObject():New() as Json
+    Default cDetail := ""
+
+    jBody["code"]            := cCode
+    jBody["message"]         := cMessage
+    jBody["detailedMessage"] := cDetail
+Return ApiResponse():ok(jBody, nStatus)

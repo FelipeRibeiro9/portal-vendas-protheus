@@ -1,10 +1,16 @@
-node_modules/
-dist/
-.angular/
-coverage/
-*.log
-.DS_Store
-# artefatos do TDS / AppServer
+# Front-end
+frontend-angular/node_modules/
+frontend-angular/dist/
+frontend-angular/.angular/
+frontend-angular/coverage/
+
+# Protheus / TDS
 *.rpo
 *.ppo
-.vscode/launch.json
+*.errprw
+backend-tlpp/.vscode/servers.json
+backend-tlpp/config/appserver.ini
+
+# Sistema
+.DS_Store
+Thumbs.db

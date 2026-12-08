@@ -1,0 +1,116 @@
+#include "tlpp-core.th"
+
+namespace portal.vendas.repository
+
+using namespace portal.vendas.util
+
+/*/{Protheus.doc} ClienteRepository
+Acesso aos clientes (tabela SA1). Usa FWExecStatement com parâmetros
+para evitar SQL injection e respeita filial (xFilial) e D_E_L_E_T_.
+@type class
+@author Felipe Ribeiro
+/*/
+Class ClienteRepository
+
+    Public Method new() Constructor
+    Public Method listar(cBusca as Character, oPag as Object) as Array
+    Public Method buscar(cCodigo as Character, cLoja as Character) as Json
+    Public Method existe(cCodigo as Character, cLoja as Character) as Logical
+
+    Private Method paraJson(cAlias as Character) as Json
+
+EndClass
+
+Method new() Class ClienteRepository
+Return Self
+
+/*/{Protheus.doc} listar
+Retorna { aItems, lHasNext } com os clientes ativos da filial.
+cBusca filtra por código, nome, nome fantasia ou CNPJ/CPF.
+/*/
+Method listar(cBusca as Character, oPag as Object) Class ClienteRepository
+    Local cQuery  := "" as Character
+    Local cAlias  := "" as Character
+    Local oStmt   := Nil as Object
+    Local aItems  := {} as Array
+    Local nLinha  := 0  as Numeric
+    Local lNext   := .F. as Logical
+
+    Default cBusca := ""
+
+    cQuery := "SELECT A1_COD, A1_LOJA, A1_NOME, A1_NREDUZ, A1_CGC, A1_MUN, A1_EST, A1_EMAIL, A1_MSBLQL "
+    cQuery += "  FROM " + RetSqlName("SA1") + " SA1 "
+    cQuery += " WHERE A1_FILIAL = ? "
+    cQuery += "   AND D_E_L_E_T_ = ' ' "
+    If !Empty(cBusca)
+        cQuery += " AND (A1_COD LIKE ? OR UPPER(A1_NOME) LIKE ? OR UPPER(A1_NREDUZ) LIKE ? OR A1_CGC LIKE ?) "
+    EndIf
+    cQuery += " ORDER BY A1_NOME, A1_COD, A1_LOJA "
+
+    oStmt := FWExecStatement():New(ChangeQuery(cQuery))
+    oStmt:SetString(1, xFilial("SA1"))
+    If !Empty(cBusca)
+        cBusca := "%" + Upper(AllTrim(cBusca)) + "%"
+        oStmt:SetString(2, cBusca)
+        oStmt:SetString(3, cBusca)
+        oStmt:SetString(4, cBusca)
+        oStmt:SetString(5, cBusca)
+    EndIf
+
+    cAlias := oStmt:OpenAlias()
+
+    While (cAlias)->(!Eof())
+        nLinha++
+        If nLinha > oPag:fim()
+            lNext := .T.
+            Exit
+        EndIf
+        If nLinha >= oPag:inicio()
+            aAdd(aItems, ::paraJson(cAlias))
+        EndIf
+        (cAlias)->(DbSkip())
+    EndDo
+
+    (cAlias)->(DbCloseArea())
+    oStmt:Destroy()
+    FreeObj(oStmt)
+
+Return {aItems, lNext}
+
+/*/{Protheus.doc} buscar
+Retorna o cliente ou Nil quando não existe.
+/*/
+Method buscar(cCodigo as Character, cLoja as Character) Class ClienteRepository
+    Local jCliente := Nil as Json
+    Local aArea    := FWGetArea() as Array
+
+    DbSelectArea("SA1")
+    SA1->(DbSetOrder(1)) // A1_FILIAL + A1_COD + A1_LOJA
+    If SA1->(MsSeek(xFilial("SA1") + PadR(cCodigo, TamSX3("A1_COD")[1]) + PadR(cLoja, TamSX3("A1_LOJA")[1])))
+        jCliente := ::paraJson("SA1")
+    EndIf
+
+    FWRestArea(aArea)
+Return jCliente
+
+/*/{Protheus.doc} existe
+.T. quando o cliente existe e não está bloqueado.
+/*/
+Method existe(cCodigo as Character, cLoja as Character) Class ClienteRepository
+    Local jCliente := ::buscar(cCodigo, cLoja) as Json
+Return jCliente <> Nil .And. !jCliente["bloqueado"]
+
+Method paraJson(cAlias as Character) Class ClienteRepository
+    Local jItem := JsonObject():New() as Json
+
+    jItem["codigo"]       := AllTrim((cAlias)->A1_COD)
+    jItem["loja"]         := AllTrim((cAlias)->A1_LOJA)
+    jItem["nome"]         := AllTrim((cAlias)->A1_NOME)
+    jItem["nomeFantasia"] := AllTrim((cAlias)->A1_NREDUZ)
+    jItem["cnpjCpf"]      := AllTrim((cAlias)->A1_CGC)
+    jItem["cidade"]       := AllTrim((cAlias)->A1_MUN)
+    jItem["uf"]           := AllTrim((cAlias)->A1_EST)
+    jItem["email"]        := AllTrim((cAlias)->A1_EMAIL)
+    jItem["bloqueado"]    := (cAlias)->A1_MSBLQL == "1"
+
+Return jItem

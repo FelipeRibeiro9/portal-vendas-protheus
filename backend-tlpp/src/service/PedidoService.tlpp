@@ -1,0 +1,122 @@
+#include "tlpp-core.th"
+
+namespace portal.vendas.service
+
+using namespace portal.vendas.model
+using namespace portal.vendas.repository
+
+/*/{Protheus.doc} PedidoService
+Orquestra a criação e o cancelamento de pedidos:
+  1. valida o corpo (regras puras, PedidoValidator)
+  2. valida cliente, produtos e saldo no banco
+  3. grava via ExecAuto (PedidoRepository)
+Cada método devolve { nStatusHttp, jResposta } para a camada REST.
+@type class
+@author Felipe Ribeiro
+/*/
+Class PedidoService
+
+    Private Data oPedidos  as Object
+    Private Data oClientes as Object
+    Private Data oProdutos as Object
+
+    Public Method new(oPedidos as Object, oClientes as Object, oProdutos as Object) Constructor
+    Public Method criar(jPedido as Json) as Array
+    Public Method cancelar(cNumero as Character) as Array
+
+    Private Method validarEstoque(aItens as Array, aErros as Array) as Logical
+    Private Method erro(nStatus as Numeric, cCode as Character, cMessage as Character, cDetail as Character) as Array
+
+EndClass
+
+/*/{Protheus.doc} new
+Recebe os repositórios por parâmetro (injeção de dependência), o que
+permite trocar por dublês nos testes. Sem parâmetros usa os reais.
+/*/
+Method new(oPedidos as Object, oClientes as Object, oProdutos as Object) Class PedidoService
+    ::oPedidos  := IIf(oPedidos  == Nil, PedidoRepository():new() , oPedidos)
+    ::oClientes := IIf(oClientes == Nil, ClienteRepository():new(), oClientes)
+    ::oProdutos := IIf(oProdutos == Nil, ProdutoRepository():new(), oProdutos)
+Return Self
+
+Method criar(jPedido as Json) Class PedidoService
+    Local oValidator := PedidoValidator():new() as Object
+    Local aErros     := {} as Array
+    Local aResultado := {} as Array
+    Local jCriado    := Nil as Json
+
+    If !oValidator:validar(jPedido)
+        Return ::erro(400, "PEDIDO_INVALIDO", "Pedido inválido.", oValidator:mensagem())
+    EndIf
+
+    If !::oClientes:existe(jPedido["cliente"], jPedido["loja"])
+        Return ::erro(422, "CLIENTE_INVALIDO", "Cliente não encontrado ou bloqueado.", jPedido["cliente"] + "/" + jPedido["loja"])
+    EndIf
+
+    If !::validarEstoque(jPedido["itens"], aErros)
+        oValidator:aErros := aErros
+        Return ::erro(422, "ESTOQUE_INSUFICIENTE", "Não há estoque para todos os itens.", oValidator:mensagem())
+    EndIf
+
+    aResultado := ::oPedidos:incluir(jPedido)
+    If !aResultado[1]
+        Return ::erro(422, "ERRO_PROTHEUS", "O Protheus recusou o pedido.", aResultado[3])
+    EndIf
+
+    jCriado := ::oPedidos:buscar(aResultado[2])
+
+Return {201, jCriado}
+
+Method cancelar(cNumero as Character) Class PedidoService
+    Local jPedido    := ::oPedidos:buscar(cNumero) as Json
+    Local aResultado := {} as Array
+    Local jResp      := JsonObject():New() as Json
+
+    If jPedido == Nil
+        Return ::erro(404, "PEDIDO_NAO_ENCONTRADO", "Pedido " + cNumero + " não encontrado.", "")
+    EndIf
+
+    If jPedido["status"] == "faturado"
+        Return ::erro(409, "PEDIDO_FATURADO", "Pedido já faturado não pode ser cancelado.", "Nota fiscal " + jPedido["notaFiscal"])
+    EndIf
+
+    aResultado := ::oPedidos:excluir(cNumero)
+    If !aResultado[1]
+        Return ::erro(422, "ERRO_PROTHEUS", "O Protheus recusou o cancelamento.", aResultado[2])
+    EndIf
+
+    jResp["numero"]    := cNumero
+    jResp["cancelado"] := .T.
+
+Return {200, jResp}
+
+/*/{Protheus.doc} validarEstoque
+Confere se cada produto existe, está ativo e tem saldo disponível.
+/*/
+Method validarEstoque(aItens as Array, aErros as Array) Class PedidoService
+    Local jProduto := Nil as Json
+    Local nI       := 0   as Numeric
+
+    For nI := 1 To Len(aItens)
+        jProduto := ::oProdutos:buscar(aItens[nI]["produto"])
+
+        Do Case
+            Case jProduto == Nil
+                aAdd(aErros, "Item " + cValToChar(nI) + ": produto " + aItens[nI]["produto"] + " não cadastrado.")
+            Case jProduto["bloqueado"]
+                aAdd(aErros, "Item " + cValToChar(nI) + ": produto " + aItens[nI]["produto"] + " bloqueado.")
+            Case jProduto["saldoDisponivel"] < aItens[nI]["quantidade"]
+                aAdd(aErros, "Item " + cValToChar(nI) + ": " + jProduto["descricao"] + " tem só " + cValToChar(jProduto["saldoDisponivel"]) + " disponível.")
+        EndCase
+    Next nI
+
+Return Len(aErros) == 0
+
+Method erro(nStatus as Numeric, cCode as Character, cMessage as Character, cDetail as Character) Class PedidoService
+    Local jErro := JsonObject():New() as Json
+
+    jErro["code"]            := cCode
+    jErro["message"]         := cMessage
+    jErro["detailedMessage"] := cDetail
+
+Return {nStatus, jErro}

@@ -1,98 +1,165 @@
-# Portal de Vendas · Protheus
+# Portal de Vendas · Protheus (TLPP + ADVPL + Angular)
 
-![CI](https://github.com/FelipeRibeiro9/portal-vendas-protheus/actions/workflows/ci.yml/badge.svg)
+[![CI](https://github.com/FelipeRibeiro9/portal-vendas-protheus/actions/workflows/ci.yml/badge.svg)](https://github.com/FelipeRibeiro9/portal-vendas-protheus/actions/workflows/ci.yml)
 
-Portal web para a equipe comercial consultar clientes, acompanhar pedidos de venda e incluir novos pedidos no **TOTVS Protheus**, sem abrir o SmartClient.
+Portal web para a equipe comercial consultar clientes, estoque e **incluir pedidos de venda direto no TOTVS Protheus**.
+O back-end é uma **API REST em TLPP** rodando no AppServer do Protheus, e o front-end é uma SPA em **Angular 22 com PO UI** (a biblioteca de componentes da própria TOTVS).
 
-- **Back-end:** API REST em **TLPP** (TL++) publicada no AppServer do Protheus, lendo SA1, SB1, SE4, SC5 e SC6 e incluindo pedidos pela rotina padrão **MATA410** (ExecAuto).
-- **Front-end:** **Angular 22** com **PO UI**, a biblioteca de componentes da TOTVS.
-- **API simulada:** servidor Node com o mesmo contrato, para rodar e demonstrar o front-end sem um ambiente Protheus.
+![Painel de vendas](docs/telas/02-painel.jpg)
 
-![Visão geral](docs/telas/dashboard.png)
+## O que o projeto mostra
 
-| Pedidos de venda | Novo pedido |
+| Área | O que tem |
 | --- | --- |
-| ![Pedidos](docs/telas/pedidos.png) | ![Novo pedido](docs/telas/pedidos-novo.png) |
+| **TLPP** | API REST com anotações (`@Get`, `@Post`, `@Delete`), namespaces, classes tipadas, camadas `api → service → repository → model`, injeção de dependência e testes **PROBAT** |
+| **ADVPL** | Ponto de entrada **MT410TOK** (validação do pedido na MATA410) e relatório **TReport** com Embedded SQL (`BeginSql`) |
+| **Protheus** | Leitura de SA1, SB1, SB2, SC5 e SC6 com `FWExecStatement` parametrizado, gravação por **ExecAuto da MATA410** com transação, `GetSxeNum`/`ConfirmSX8`, filial com `xFilial` |
+| **Angular** | Standalone components, signals, lazy loading, interceptors funcionais, guard, `HttpClient` tipado, testes com Vitest |
+| **PO UI** | `po-page-*`, `po-table` com paginação "carregar mais", `po-chart`, `po-widget`, `po-select`, notificações e diálogos |
+| **Padrão TOTVS** | Respostas no formato do Guia de API TOTVS (`items`/`hasNext` e `code`/`message`/`detailedMessage`), header `tenantId` e OAuth2 do Protheus |
+
+A **mesma regra de negócio** do pedido (`PedidoValidator`) é usada pela API REST e pelo ponto de entrada ADVPL, então o pedido digitado na tela padrão do Protheus e o pedido vindo do portal passam pelas mesmas validações.
+
+## Telas
+
+| Login | Pedidos |
+| --- | --- |
+| ![Login](docs/telas/01-login.jpg) | ![Pedidos](docs/telas/03-pedidos.jpg) |
+| **Novo pedido** (preço e saldo automáticos) | **Pedido incluído** |
+| ![Novo pedido](docs/telas/04-novo-pedido.jpg) | ![Pedido incluído](docs/telas/05-pedido-incluido.jpg) |
+
+![Produtos e estoque](docs/telas/06-produtos-estoque.jpg)
 
 ## Arquitetura
 
-```
-Angular + PO UI  ──HTTP/JSON──►  TLPP REST (AppServer)  ──►  Banco do Protheus (SA1, SB1, SE4, SC5, SC6)
-  frontend/                       tlpp/src/api                     │
-                                  tlpp/src/service  ── MATA410 ────┘  (inclusão via ExecAuto)
-                                  tlpp/src/util
-
-mock-api/  ── mesmo contrato, dados fictícios, para desenvolvimento e demonstração
-```
-
-```
-tlpp/
-├── src/api/PortalVendasApi.tlpp        Endpoints (@Get/@Post), só leitura da requisição e resposta
-├── src/service/ClienteService.tlpp     Clientes, produtos e condições de pagamento
-├── src/service/PedidoService.tlpp      Pedidos, inclusão via MATA410, dashboard
-├── src/util/                           Paginação, resposta padrão TOTVS, regra de status
-├── test/PortalVendasTest.tlpp          Testes unitários com PROBAT
-└── config/appserver.ini.exemplo        Publicação do REST no AppServer
-frontend/src/app/
-├── core/                               Modelos, serviço HTTP, formatação, tratamento de erro
-└── pages/                              Dashboard, Clientes, Pedidos (com detalhe), Novo pedido
-mock-api/                               API simulada em Node (sem dependências) + testes
-docs/api.md                             Contrato completo da API
+```mermaid
+flowchart LR
+    subgraph Navegador
+        A[Angular 22 + PO UI] -->|HTTP + Bearer + tenantId| I{useMock?}
+        I -->|sim| M[MockApiInterceptor<br/>mesmas regras em memória]
+    end
+    I -->|não| R
+    subgraph Protheus AppServer
+        R[TLPP REST<br/>portal.vendas.api] --> S[PedidoService]
+        S --> V[PedidoValidator]
+        S --> RP[Repositórios]
+        RP -->|FWExecStatement| DB[(SA1 · SB1 · SB2<br/>SC5 · SC6)]
+        RP -->|MSExecAuto MATA410| DB
+        PE[MT410TOK.prw<br/>ponto de entrada] --> V
+    end
 ```
 
-## Destaques técnicos
+Mais detalhes em [docs/arquitetura.md](docs/arquitetura.md).
 
-**TLPP / Protheus**
-- Classes com `namespace`, tipagem e anotações REST (`@Get`, `@Post`) do TLPP.
-- Queries com `FWExecStatement` e parâmetros (`?`), sem concatenar texto do usuário (proteção contra SQL injection), filtrando `D_E_L_E_T_` e `xFilial`.
-- Paginação no padrão do Guia de API TOTVS (`items` + `hasNext`) feita no AppServer, compatível com SQL Server, Oracle e PostgreSQL.
-- Inclusão de pedido pela **MATA410 via ExecAuto** dentro de transação, respeitando validações, gatilhos e pontos de entrada. Erros do ExecAuto voltam ao front com o log do `GetAutoGRLog()`.
-- Validações de negócio antes do ExecAuto: cliente bloqueado (`A1_MSBLQL`) e limite de crédito (`A1_LC`) contra pedidos não faturados.
-- Respostas de erro padronizadas (`code`, `message`, `detailedMessage`) e códigos HTTP corretos (400, 404, 422).
-- Testes unitários com **PROBAT** para as regras que não dependem de banco.
+## Estrutura
 
-**Angular / PO UI**
-- Componentes standalone, `signals`, rotas com lazy loading.
-- PO UI: `po-page-list` com busca, `po-table` com "carregar mais", rótulos de status, `po-modal` de detalhe, `po-chart`, `po-widget`, `po-combo`, notificações.
-- Serviço HTTP único que converte o erro padrão TOTVS em mensagem para o usuário.
-- Regra do carrinho isolada em funções puras (`carrinho.ts`) e testada.
-- 13 testes com Vitest (serviço HTTP com `HttpTestingController`, formatação e carrinho).
+```
+portal-vendas-protheus/
+├── backend-tlpp/
+│   ├── src/
+│   │   ├── api/            ClientesApi, ProdutosApi, PedidosApi (endpoints REST)
+│   │   ├── service/        PedidoService (orquestra validação, estoque e gravação)
+│   │   ├── repository/     ClienteRepository, ProdutoRepository, PedidoRepository
+│   │   ├── model/          PedidoValidator (regras puras, sem banco)
+│   │   └── util/           ApiResponse (padrão TOTVS), Paginacao
+│   ├── advpl/              MT410TOK.prw (ponto de entrada), PVR001.prw (TReport)
+│   ├── test/               Testes PROBAT
+│   └── config/             appserver.ini.exemplo
+├── frontend-angular/
+│   └── src/app/
+│       ├── core/           models, services, interceptors, guard, mock (modo demonstração)
+│       ├── shared/         regras do pedido, colunas e paginação reaproveitáveis
+│       ├── layout/         shell (menu + toolbar)
+│       └── features/       login, dashboard, clientes, produtos, pedidos
+└── docs/                   arquitetura e telas
+```
 
-## Como rodar sem Protheus (API simulada)
+## Endpoints da API TLPP
 
-Pré-requisito: Node.js 20+.
+Base: `/api/portal-vendas/v1`
+
+| Método | Rota | Descrição |
+| --- | --- | --- |
+| GET | `/clientes?search=&page=&pageSize=` | Clientes da filial (SA1) |
+| GET | `/clientes/:codigo/:loja` | Um cliente |
+| GET | `/produtos?search=&page=&pageSize=` | Produtos PA/ME com preço e saldo disponível (SB1 + SB2) |
+| GET | `/produtos/:codigo` | Um produto |
+| GET | `/pedidos?status=&cliente=&page=&pageSize=` | Pedidos (SC5) com status calculado e total (SC6) |
+| GET | `/pedidos/:numero` | Pedido com itens |
+| POST | `/pedidos` | Inclui pedido via ExecAuto MATA410 |
+| DELETE | `/pedidos/:numero` | Cancela (exclui) pedido não faturado |
+| GET | `/dashboard/resumo` | Indicadores do mês |
+
+Exemplo de inclusão:
+
+```http
+POST /api/portal-vendas/v1/pedidos
+tenantId: 99,01
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{
+  "cliente": "000001",
+  "loja": "01",
+  "condicaoPagamento": "001",
+  "itens": [
+    { "produto": "PA0001", "quantidade": 2, "precoUnitario": 3899.90 }
+  ]
+}
+```
+
+Respostas de erro seguem o Guia de API TOTVS:
+
+| Status | `code` | Quando |
+| --- | --- | --- |
+| 400 | `PEDIDO_INVALIDO` / `JSON_INVALIDO` | Corpo inválido (todos os erros juntos em `detailedMessage`) |
+| 404 | `PEDIDO_NAO_ENCONTRADO` | Pedido inexistente |
+| 409 | `PEDIDO_FATURADO` | Cancelar pedido já faturado |
+| 422 | `CLIENTE_INVALIDO` / `ESTOQUE_INSUFICIENTE` / `ERRO_PROTHEUS` | Regra de negócio ou recusa do ExecAuto |
+
+## Como rodar
+
+### Front-end (sem Protheus, modo demonstração)
+
+Requisitos: Node.js 20+.
 
 ```bash
-git clone https://github.com/FelipeRibeiro9/portal-vendas-protheus.git
-cd portal-vendas-protheus
-
-# terminal 1: API simulada em http://localhost:3000
-cd mock-api && npm start
-
-# terminal 2: front-end em http://localhost:4200
-cd frontend && npm install && npm start
+cd frontend-angular
+npm install
+npm start          # http://localhost:4200  (qualquer usuário e senha)
+npm test           # testes unitários (Vitest)
+npm run build      # build de produção
 ```
 
-## Como rodar com Protheus
+No modo demonstração, um interceptor responde as mesmas rotas da API TLPP em memória, com as mesmas regras (estoque, cliente bloqueado, cancelamento só de pedido não faturado).
 
-1. Compile a pasta `tlpp/src` no RPO pelo **TDS (TOTVS Developer Studio for VSCode)**.
-2. Publique o REST no AppServer usando `tlpp/config/appserver.ini.exemplo` como base e reinicie o serviço.
-3. Opcional: crie o parâmetro `MV_XPVTES` com a TES de saída a usar nos pedidos (padrão `501`).
-4. No front-end, rode `npm run start:protheus`. O proxy encaminha `/api` para `http://localhost:8181/rest/api`.
+### Com um Protheus de verdade
 
-Use sempre um ambiente de **desenvolvimento ou homologação**. A rota `POST /pedidos` grava pedidos de verdade.
-
-## Testes
+1. Compile no RPO (TDS / VS Code com a extensão TOTVS) os fontes de `backend-tlpp/src`, `backend-tlpp/advpl` e, se quiser rodar os testes, `backend-tlpp/test`.
+2. Configure o servidor REST TLPP no `appserver.ini` (veja `backend-tlpp/config/appserver.ini.exemplo`) e reinicie o AppServer.
+3. Opcional: crie o parâmetro `MV_XTESPV` (tipo C) com o TES de saída usado nos pedidos do portal. Sem ele, o padrão é `501`.
+4. Ajuste `frontend-angular/src/environments/environment.protheus.ts` (URL do REST e `tenantId` empresa,filial) e rode:
 
 ```bash
-cd frontend && npm test     # 13 testes (Vitest)
-cd mock-api && npm test     # 6 testes (node --test)
+npm run start:protheus
 ```
 
-Testes TLPP: no TDS, clique com o botão direito em `tlpp/test` e execute com PROBAT.
+O login usa o OAuth2 padrão do Protheus (`/api/oauth2/v1/token`) com usuário e senha do sistema.
 
-O CI (GitHub Actions) roda os testes e o build do front-end e os testes da API simulada a cada push. O código TLPP não é compilado no CI, porque depende de um AppServer e de um RPO do Protheus.
+### Testes TLPP (PROBAT)
 
-## Contrato da API
+Os testes em `backend-tlpp/test` cobrem as regras puras (`PedidoValidator` e `Paginacao`) e não precisam de banco. Compile-os junto com o projeto e execute pelo PROBAT no AppServer (ou pela extensão TOTVS no VS Code).
 
-Ver [docs/api.md](docs/api.md).
+## Decisões técnicas
+
+- **Gravação só por ExecAuto**: o pedido passa pela MATA410, então TES, impostos, reserva de estoque e pontos de entrada do cliente continuam valendo. Nada é gravado direto na SC5/SC6.
+- **Regra em um lugar só**: `PedidoValidator` é TLPP puro, testado com PROBAT e chamado tanto pela API quanto pelo `MT410TOK`.
+- **SQL parametrizado**: `FWExecStatement` com `?` evita SQL injection nos filtros de busca.
+- **Paginação portável**: feita no cursor, funciona igual em SQL Server, Oracle e PostgreSQL.
+- **Front desacoplado do back**: o `PortalApiService` não sabe se fala com o Protheus ou com o modo demonstração. Quem decide é o interceptor registrado no `app.config.ts`.
+
+## Autor
+
+**Felipe Ribeiro** · [GitHub](https://github.com/FelipeRibeiro9)
+
+Licença MIT.

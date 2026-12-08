@@ -1,0 +1,125 @@
+#include "tlpp-core.th"
+
+namespace portal.vendas.repository
+
+using namespace portal.vendas.util
+
+/*/{Protheus.doc} ProdutoRepository
+Produtos (SB1) com preço de venda e saldo disponível (SB2).
+Saldo disponível = B2_QATU - B2_RESERVA - B2_QEMP no armazém padrão (B1_LOCPAD).
+@type class
+@author Felipe Ribeiro
+/*/
+Class ProdutoRepository
+
+    Public Method new() Constructor
+    Public Method listar(cBusca as Character, oPag as Object) as Array
+    Public Method buscar(cCodigo as Character) as Json
+
+    Private Method sqlBase() as Character
+    Private Method paraJson(cAlias as Character) as Json
+
+EndClass
+
+Method new() Class ProdutoRepository
+Return Self
+
+Method sqlBase() Class ProdutoRepository
+    Local cQuery := "" as Character
+
+    cQuery := "SELECT B1_COD, B1_DESC, B1_UM, B1_TIPO, B1_LOCPAD, B1_PRV1, B1_MSBLQL, "
+    cQuery += "       COALESCE(B2_QATU - B2_RESERVA - B2_QEMP, 0) SALDO "
+    cQuery += "  FROM " + RetSqlName("SB1") + " SB1 "
+    cQuery += "  LEFT JOIN " + RetSqlName("SB2") + " SB2 "
+    cQuery += "    ON B2_FILIAL = ? AND B2_COD = B1_COD AND B2_LOCAL = B1_LOCPAD AND SB2.D_E_L_E_T_ = ' ' "
+    cQuery += " WHERE B1_FILIAL = ? "
+    cQuery += "   AND SB1.D_E_L_E_T_ = ' ' "
+
+Return cQuery
+
+/*/{Protheus.doc} listar
+Retorna { aItems, lHasNext } com produtos acabados e mercadorias (PA/ME).
+/*/
+Method listar(cBusca as Character, oPag as Object) Class ProdutoRepository
+    Local cQuery := ::sqlBase() as Character
+    Local cAlias := "" as Character
+    Local oStmt  := Nil as Object
+    Local aItems := {} as Array
+    Local nLinha := 0  as Numeric
+    Local lNext  := .F. as Logical
+
+    Default cBusca := ""
+
+    cQuery += " AND B1_TIPO IN ('PA', 'ME') "
+    If !Empty(cBusca)
+        cQuery += " AND (B1_COD LIKE ? OR UPPER(B1_DESC) LIKE ?) "
+    EndIf
+    cQuery += " ORDER BY B1_DESC "
+
+    oStmt := FWExecStatement():New(ChangeQuery(cQuery))
+    oStmt:SetString(1, xFilial("SB2"))
+    oStmt:SetString(2, xFilial("SB1"))
+    If !Empty(cBusca)
+        cBusca := "%" + Upper(AllTrim(cBusca)) + "%"
+        oStmt:SetString(3, cBusca)
+        oStmt:SetString(4, cBusca)
+    EndIf
+
+    cAlias := oStmt:OpenAlias()
+
+    While (cAlias)->(!Eof())
+        nLinha++
+        If nLinha > oPag:fim()
+            lNext := .T.
+            Exit
+        EndIf
+        If nLinha >= oPag:inicio()
+            aAdd(aItems, ::paraJson(cAlias))
+        EndIf
+        (cAlias)->(DbSkip())
+    EndDo
+
+    (cAlias)->(DbCloseArea())
+    oStmt:Destroy()
+    FreeObj(oStmt)
+
+Return {aItems, lNext}
+
+/*/{Protheus.doc} buscar
+Retorna o produto com saldo, ou Nil quando não existe.
+/*/
+Method buscar(cCodigo as Character) Class ProdutoRepository
+    Local cQuery   := ::sqlBase() + " AND B1_COD = ? " as Character
+    Local cAlias   := "" as Character
+    Local oStmt    := Nil as Object
+    Local jProduto := Nil as Json
+
+    oStmt := FWExecStatement():New(ChangeQuery(cQuery))
+    oStmt:SetString(1, xFilial("SB2"))
+    oStmt:SetString(2, xFilial("SB1"))
+    oStmt:SetString(3, PadR(cCodigo, TamSX3("B1_COD")[1]))
+
+    cAlias := oStmt:OpenAlias()
+    If (cAlias)->(!Eof())
+        jProduto := ::paraJson(cAlias)
+    EndIf
+
+    (cAlias)->(DbCloseArea())
+    oStmt:Destroy()
+    FreeObj(oStmt)
+
+Return jProduto
+
+Method paraJson(cAlias as Character) Class ProdutoRepository
+    Local jItem := JsonObject():New() as Json
+
+    jItem["codigo"]          := AllTrim((cAlias)->B1_COD)
+    jItem["descricao"]       := AllTrim((cAlias)->B1_DESC)
+    jItem["unidade"]         := AllTrim((cAlias)->B1_UM)
+    jItem["tipo"]            := AllTrim((cAlias)->B1_TIPO)
+    jItem["armazem"]         := AllTrim((cAlias)->B1_LOCPAD)
+    jItem["precoVenda"]      := (cAlias)->B1_PRV1
+    jItem["saldoDisponivel"] := Max(0, (cAlias)->SALDO)
+    jItem["bloqueado"]       := (cAlias)->B1_MSBLQL == "1"
+
+Return jItem

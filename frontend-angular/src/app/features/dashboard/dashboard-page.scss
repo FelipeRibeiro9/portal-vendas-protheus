@@ -1,0 +1,19 @@
+.kpi {
+  font-size: 2rem;
+  font-weight: 700;
+  margin: 8px 0 4px;
+  color: var(--color-brand-01-darkest, #0c6c94);
+
+  &.alerta {
+    color: var(--color-feedback-warning-darkest, #b35b00);
+  }
+}
+
+.legenda {
+  margin: 0;
+  color: var(--color-neutral-dark-70, #4a5c60);
+}
+
+po-widget {
+  margin-bottom: 16px;
+}

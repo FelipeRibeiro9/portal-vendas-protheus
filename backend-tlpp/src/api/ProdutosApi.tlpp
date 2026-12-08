@@ -1,0 +1,39 @@
+#include "tlpp-core.th"
+#include "tlpp-rest.th"
+
+namespace portal.vendas.api
+
+using namespace portal.vendas.util
+using namespace portal.vendas.repository
+
+/*/{Protheus.doc} getProdutos
+GET /api/portal-vendas/v1/produtos?search=&page=1&pageSize=20
+@type function
+@author Felipe Ribeiro
+/*/
+@Get("/api/portal-vendas/v1/produtos")
+Function getProdutos() as Logical
+    Local jQuery  := oRest:getQueryRequest() as Json
+    Local oPag    := Paginacao():new(jQuery) as Object
+    Local cBusca  := IIf(jQuery:hasProperty("search"), jQuery["search"], "") as Character
+    Local aResult := {} as Array
+
+    aResult := ProdutoRepository():new():listar(cBusca, oPag)
+
+Return ApiResponse():lista(aResult[1], aResult[2])
+
+/*/{Protheus.doc} getProduto
+GET /api/portal-vendas/v1/produtos/:codigo
+@type function
+@author Felipe Ribeiro
+/*/
+@Get("/api/portal-vendas/v1/produtos/:codigo")
+Function getProduto() as Logical
+    Local jPath    := oRest:getPathParamsRequest() as Json
+    Local jProduto := ProdutoRepository():new():buscar(jPath["codigo"]) as Json
+
+    If jProduto == Nil
+        Return ApiResponse():erro(404, "PRODUTO_NAO_ENCONTRADO", "Produto não encontrado.", jPath["codigo"])
+    EndIf
+
+Return ApiResponse():ok(jProduto)

@@ -1,0 +1,129 @@
+#include "tlpp-core.th"
+
+namespace portal.vendas.model
+
+/*/{Protheus.doc} PedidoValidator
+Regras de negócio do pedido de venda que NÃO dependem do banco.
+Por ser puro, é coberto por testes PROBAT e reaproveitado tanto pela
+API REST quanto pelo ponto de entrada ADVPL MT410TOK.
+@type class
+@author Felipe Ribeiro
+/*/
+Class PedidoValidator
+
+    Public Data aErros as Array
+
+    Public Method new() Constructor
+    Public Method validar(jPedido as Json) as Logical
+    Public Method validarItem(jItem as Json, nLinha as Numeric) as Logical
+    Public Method calcularTotal(aItens as Array) as Numeric
+    Public Method mensagem() as Character
+
+EndClass
+
+Method new() Class PedidoValidator
+    ::aErros := {}
+Return Self
+
+/*/{Protheus.doc} validar
+Valida o corpo do POST /pedidos. Retorna .T. quando não há erros;
+os erros ficam em ::aErros para devolver todos de uma vez ao front-end.
+/*/
+Method validar(jPedido as Json) Class PedidoValidator
+    Local aItens    := {}  as Array
+    Local aProdutos := {}  as Array
+    Local cProduto  := ""  as Character
+    Local nI        := 0   as Numeric
+
+    ::aErros := {}
+
+    If jPedido == Nil
+        aAdd(::aErros, "Corpo da requisição vazio ou inválido.")
+        Return .F.
+    EndIf
+
+    If Empty(jPedido["cliente"]) .Or. Empty(jPedido["loja"])
+        aAdd(::aErros, "Informe o cliente e a loja.")
+    EndIf
+
+    If Empty(jPedido["condicaoPagamento"])
+        aAdd(::aErros, "Informe a condição de pagamento.")
+    EndIf
+
+    aItens := jPedido["itens"]
+    If ValType(aItens) <> "A" .Or. Len(aItens) == 0
+        aAdd(::aErros, "O pedido precisa ter pelo menos um item.")
+        Return .F.
+    EndIf
+
+    For nI := 1 To Len(aItens)
+        ::validarItem(aItens[nI], nI)
+
+        cProduto := AllTrim(cValToChar(aItens[nI]["produto"]))
+        If !Empty(cProduto)
+            If aScan(aProdutos, cProduto) > 0
+                aAdd(::aErros, "Item " + cValToChar(nI) + ": produto " + cProduto + " repetido. Some as quantidades em uma linha só.")
+            Else
+                aAdd(aProdutos, cProduto)
+            EndIf
+        EndIf
+    Next nI
+
+Return Len(::aErros) == 0
+
+/*/{Protheus.doc} validarItem
+Valida uma linha do pedido.
+/*/
+Method validarItem(jItem as Json, nLinha as Numeric) Class PedidoValidator
+    Local cPrefixo := "Item " + cValToChar(nLinha) + ": " as Character
+    Local nQtd     := 0 as Numeric
+    Local nPreco   := 0 as Numeric
+    Local nErros   := Len(::aErros) as Numeric
+
+    If ValType(jItem) <> "J"
+        aAdd(::aErros, cPrefixo + "formato inválido.")
+        Return .F.
+    EndIf
+
+    If Empty(jItem["produto"])
+        aAdd(::aErros, cPrefixo + "informe o produto.")
+    EndIf
+
+    nQtd := IIf(ValType(jItem["quantidade"]) == "N", jItem["quantidade"], 0)
+    If nQtd <= 0
+        aAdd(::aErros, cPrefixo + "a quantidade deve ser maior que zero.")
+    EndIf
+
+    nPreco := IIf(ValType(jItem["precoUnitario"]) == "N", jItem["precoUnitario"], 0)
+    If nPreco <= 0
+        aAdd(::aErros, cPrefixo + "o preço unitário deve ser maior que zero.")
+    EndIf
+
+Return Len(::aErros) == nErros
+
+/*/{Protheus.doc} calcularTotal
+Soma quantidade x preço de cada item, arredondando cada linha em 2 casas
+(mesma regra do C6_VALOR no Protheus).
+/*/
+Method calcularTotal(aItens as Array) Class PedidoValidator
+    Local nTotal := 0 as Numeric
+    Local nI     := 0 as Numeric
+
+    For nI := 1 To Len(aItens)
+        nTotal += Round(aItens[nI]["quantidade"] * aItens[nI]["precoUnitario"], 2)
+    Next nI
+
+Return Round(nTotal, 2)
+
+/*/{Protheus.doc} mensagem
+Todos os erros em um único texto, separados por quebra de linha.
+/*/
+Method mensagem() Class PedidoValidator
+    Local cMsg := "" as Character
+    Local nI   := 0  as Numeric
+
+    For nI := 1 To Len(::aErros)
+        cMsg += ::aErros[nI] + IIf(nI < Len(::aErros), CRLF, "")
+    Next nI
+
+Return cMsg

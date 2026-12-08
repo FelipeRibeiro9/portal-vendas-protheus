@@ -1,0 +1,64 @@
+#include "tlpp-core.th"
+#include "tlpp-probat.th"
+
+namespace test.portal.vendas
+
+using namespace tlpp.probat
+using namespace portal.vendas.util
+
+/*/{Protheus.doc} test_Paginacao
+Testes unitários (PROBAT) da leitura de page/pageSize.
+@type class
+@author Felipe Ribeiro
+/*/
+@TestFixture(owner='portal-vendas', target='portal.vendas.util.Paginacao')
+Class test_Paginacao
+
+    Public Method new() Constructor
+
+    @Test('sem parâmetros usa página 1 com 20 registros')
+    Public Method padrao()
+
+    @Test('calcula início e fim da página 3')
+    Public Method terceiraPagina()
+
+    @Test('limita pageSize entre 1 e 100 e página mínima 1')
+    Public Method limites()
+
+EndClass
+
+Method new() Class test_Paginacao
+Return Self
+
+Method padrao() Class test_Paginacao
+    Local oPag := Paginacao():new(JsonObject():New()) as Object
+
+    assertEquals(1, oPag:nPagina)
+    assertEquals(20, oPag:nTamanho)
+    assertEquals(1, oPag:inicio())
+    assertEquals(20, oPag:fim())
+Return
+
+Method terceiraPagina() Class test_Paginacao
+    Local jQuery := JsonObject():New() as Json
+    Local oPag   := Nil as Object
+
+    jQuery["page"]     := "3"
+    jQuery["pageSize"] := "10"
+    oPag := Paginacao():new(jQuery)
+
+    assertEquals(21, oPag:inicio())
+    assertEquals(30, oPag:fim())
+Return
+
+Method limites() Class test_Paginacao
+    Local jQuery := JsonObject():New() as Json
+    Local oPag   := Nil as Object
+
+    jQuery["page"]     := "-4"
+    jQuery["pageSize"] := "5000"
+    oPag := Paginacao():new(jQuery)
+
+    assertEquals(1, oPag:nPagina)
+    assertEquals(100, oPag:nTamanho)
+Return

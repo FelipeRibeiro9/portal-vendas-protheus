@@ -1,0 +1,50 @@
+#include "tlpp-core.th"
+
+namespace portal.vendas.util
+
+/*/{Protheus.doc} Paginacao
+Lê e valida os parâmetros "page" e "pageSize" da query string.
+A paginação é feita no cursor (pula registros) para funcionar igual em
+SQL Server, Oracle e PostgreSQL, que são os bancos suportados pelo Protheus.
+@type class
+@author Felipe Ribeiro
+/*/
+Class Paginacao
+
+    Public Data nPagina   as Numeric
+    Public Data nTamanho  as Numeric
+
+    Public Method new(jQuery as Json) Constructor
+    Public Method inicio() as Numeric
+    Public Method fim() as Numeric
+
+EndClass
+
+Method new(jQuery as Json) Class Paginacao
+    Local nPage := 1  as Numeric
+    Local nSize := 20 as Numeric
+
+    If jQuery <> Nil
+        If jQuery:hasProperty("page")
+            nPage := Val(cValToChar(jQuery["page"]))
+        EndIf
+        If jQuery:hasProperty("pageSize")
+            nSize := Val(cValToChar(jQuery["pageSize"]))
+        EndIf
+    EndIf
+
+    ::nPagina  := Max(1, Int(nPage))
+    ::nTamanho := Min(100, Max(1, Int(nSize)))
+Return Self
+
+/*/{Protheus.doc} inicio
+Posição (1-based) do primeiro registro da página.
+/*/
+Method inicio() Class Paginacao
+Return ((::nPagina - 1) * ::nTamanho) + 1
+
+/*/{Protheus.doc} fim
+Posição (1-based) do último registro da página.
+/*/
+Method fim() Class Paginacao
+Return ::nPagina * ::nTamanho
